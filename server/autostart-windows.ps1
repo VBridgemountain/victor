@@ -25,8 +25,7 @@ if ($Remove) {
   if (-not $Quiet) { Read-Host 'Tryck Enter för att stänga' }; exit
 }
 
-$node = Join-Path $PSScriptRoot 'runtime
-ode.exe'   # Node som följer med (hämtas av Starta V.I.C.T.O.R. Server.cmd), annars den installerade
+$node = Join-Path $PSScriptRoot 'runtime\node.exe'   # Node som följer med (hämtas av Starta V.I.C.T.O.R. Server.cmd), annars den installerade
 if (-not (Test-Path $node)) { $node = (Get-Command node -ErrorAction SilentlyContinue).Source }
 if (-not $node) { Write-Host 'Hittar inte Node.js. Installera det från nodejs.org och försök igen.'; if (-not $Quiet) { Read-Host 'Tryck Enter för att stänga' }; exit 1 }
 $script = Join-Path $PSScriptRoot 'server.js'
