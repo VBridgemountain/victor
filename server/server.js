@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.1.1';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.2.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -240,16 +240,81 @@ const a2sPlayers = port => a2sAsk(port, Buffer.from([255, 255, 255, 255, 0x55]),
     list.push({ name: name.slice(0, 60), score: b.readInt32LE(i), secs: Math.round(b.readFloatLE(i + 4)) }); i += 8; }
   return list;
 }, Buffer.from([255, 255, 255, 255]));   // spelarfrågan börjar alltid med en tom utmaning
+// Spel utan A2S men med en egen väg att läsa antal spelare. Svarar i samma form som a2s(): { name, map, players, max }.
+const STATUS = {
+  // Satisfactory: serverns HTTPS-API (självsignerat certifikat). Har servern ett anslutningslösenord krävs det, eller adminlösenordet.
+  1690800: { needsPassword: true, async ask(s) {
+    const r = R(s.id), host = ((s.cmd || '').match(/-Multihome=([\d.]+)/i) || [])[1] || '127.0.0.1', port = s.port || 7777;
+    const call = (fn, data, token) => new Promise(res => {
+      const body = JSON.stringify(data ? { function: fn, data } : { function: fn });
+      const q = https.request({ host, port, path: '/api/v1', method: 'POST', rejectUnauthorized: false, timeout: 3000,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, p => {
+        let t = ''; p.on('data', d => { t += d; if (t.length > 65536) q.destroy(); });
+        p.on('end', () => { try { res({ status: p.statusCode, json: JSON.parse(t || '{}') }); } catch { res({ status: p.statusCode, json: {} }); } });
+      });
+      q.on('error', () => res(null)); q.on('timeout', () => q.destroy()); q.end(body);
+    });
+    const login = async () => {
+      const tries = s.statusPassword ? [['PasswordLogin', { MinimumPrivilegeLevel: 'Client', Password: s.statusPassword }], ['PasswordLogin', { MinimumPrivilegeLevel: 'Administrator', Password: s.statusPassword }]]
+                                     : [['PasswordlessLogin', { MinimumPrivilegeLevel: 'Client' }]];
+      for (const [fn, d] of tries) { const a = await call(fn, d); const tok = a && a.json.data && a.json.data.authenticationToken; if (tok) return tok;
+        if (a && a.json.errorCode) r.statusError = a.json.errorCode === 'passwordless_login_not_possible' ? 'Servern har ett lösenord. Ange det under Ändra för att se antal spelare.'
+          : a.json.errorCode === 'wrong_password' ? 'Lösenordet för statusfrågan stämmer inte.' : a.json.errorMessage || a.json.errorCode; }
+      return null;
+    };
+    if (!r.sfToken) r.sfToken = await login();
+    if (!r.sfToken) return null;
+    let a = await call('QueryServerState', null, r.sfToken);
+    if (a && a.status === 401) { r.sfToken = await login(); a = r.sfToken ? await call('QueryServerState', null, r.sfToken) : null; }
+    const g = a && a.json.data && a.json.data.serverGameState; if (!g) return null;
+    r.statusError = '';
+    return { name: g.activeSessionName || s.name, map: g.techTier != null ? 'Nivå ' + g.techTier : '', players: g.numConnectedPlayers | 0, max: g.playerLimit | 0 };
+  } },
+  // Return to Moria: servern skriver Moria/Saved/Config/Status.json med t.ex. "Players": "2/8" när något ändras.
+  3349480: { ask(s) {
+    try { const f = path.join(sdir(s), 'Moria', 'Saved', 'Config', 'Status.json');
+      if (fs.statSync(f).mtimeMs < (s.startedAt || 0) - 5000) return null;   // gammal fil från förra körningen
+      const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, '')), m = String(j.Players || '').match(/(\d+)\s*\/\s*(\d+)/);
+      if (!m || String(j.Status).toLowerCase() !== 'running') return null;
+      return { name: j.WorldName || s.name, map: j.InviteCode ? 'Kod ' + j.InviteCode : '', players: +m[1], max: +m[2] };
+    } catch { return null; }
+  } },
+};
+const statusOf = s => !s.queryPort && STATUS[s.appId];
+// Windows: spelservern startas via ett skal (cmd) som är barn till agenten. Startas agenten om dör skalet men spelet
+// lever vidare. Då letas spelets process upp i serverns mapp och tas över, i stället för att en andra kopia startas
+// och krockar om porten. Ger den översta processen som körs från mappen, eller 0.
+function findRunning(s) {
+  if (!WIN) return Promise.resolve(0);
+  const dir = sdir(s).toLowerCase().replace(/[\\/]+$/, '') + '\\';
+  // bara spelets egna program (namnet i startkommandot, t.ex. FactoryServer*.exe), inte kvarlämnade hjälpprogram som crashpad_handler
+  const m = (s.cmd || '').match(/^\s*(?:"([^"]+)"|(\S+))/), exe = m ? path.basename(m[1] || m[2]).toLowerCase().replace(/\.(exe|bat|cmd)$/, '') : '';
+  if (!exe) return Promise.resolve(0);
+  return new Promise(res => execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress'],
+    { windowsHide: true, timeout: 20000, maxBuffer: 8 << 20 }, (err, out) => {
+      try { const all = [].concat(JSON.parse(out || '[]')), mine = all.filter(p => { const e = String(p.ExecutablePath).toLowerCase(); return e.startsWith(dir) && path.basename(e).startsWith(exe); }),
+              ids = new Set(mine.map(p => p.ProcessId)), top = mine.find(p => !ids.has(p.ParentProcessId));
+        res(top ? top.ProcessId : 0); } catch { res(0); }
+    }));
+}
+async function adopt(s) {
+  const pid = await findRunning(s); if (!pid || cfg.servers.some(o => o !== s && o.pid === pid)) return false;
+  s.pid = pid; if (!s.startedAt) s.startedAt = Date.now(); save(); return true;
+}
 async function sampleServers() {
   for (const s of cfg.servers) {
     const r = R(s.id);
-    if (s.pid && !alive(s.pid)) { s.pid = 0; r.stopping = false; r.query = r.players = null; save(); if (s.wanted && !r.job) crashed(s); }
+    if (s.pid && !alive(s.pid) && !r.stopping && s.wanted && await adopt(s)) { event(`${s.name} kördes vidare och har tagits över igen.`, 'info', 'info'); continue; }
+    if (s.pid && !alive(s.pid)) { s.pid = 0; r.stopping = false; r.query = r.players = null; r.sfToken = null; save(); if (s.wanted && !r.job) crashed(s); }
     if (s.pid && s.queryPort) { r.query = await a2s(s.queryPort); r.players = r.query ? await a2sPlayers(s.queryPort) : null; }
+    else if (s.pid && statusOf(s)) { r.query = await Promise.resolve().then(() => statusOf(s).ask(s)).catch(() => null); r.players = null; }
   }
 }
 function serverView(s) {
   const r = R(s.id), running = alive(s.pid), installed = installedBuild(s);
   return { id: s.id, name: s.name, appId: s.appId, cmd: s.cmd, port: s.port, queryPort: s.queryPort, dir: sdir(s),
+    status: !!statusOf(s), statusNeedsPassword: !!(STATUS[s.appId] && STATUS[s.appId].needsPassword), hasStatusPassword: !!s.statusPassword, statusError: running ? r.statusError || '' : '',
     ready: fs.existsSync(sdir(s)), running, stopping: !!r.stopping && running, startedAt: running ? s.startedAt : 0, pid: running ? s.pid : 0,
     online: running && !!r.query, query: running ? r.query || null : null, players: running && r.query ? r.players || null : null,
     job: r.job || null, jobText: r.jobText || '', installed, latest: r.latest || null, checkedAt: r.checkedAt || 0,
@@ -404,8 +469,12 @@ function startup() {
   }
   // spelservrar som ska starta med datorn, eller som var igång och ska startas om
   const due = cfg.servers.filter(s => !alive(s.pid) && fs.existsSync(sdir(s)) && (s.autostart || (s.wanted && s.autorestart)));
-  if (due.length) setTimeout(() => { const ok = [];
-    for (const s of due) try { startServer(s); ok.push(s.name); } catch (e) { event(`${s.name} kunde inte startas: ${e.message}`, 'bad', 'crash'); }
+  if (due.length) setTimeout(async () => { const ok = [], kept = [];
+    for (const s of due) {
+      if (alive(s.pid)) continue;   // hann tas över av sampleServers
+      if (await adopt(s)) { s.wanted = true; save(); kept.push(s.name); continue; }   // kör redan (agenten startades om): ta över, starta inte en till
+      try { startServer(s); ok.push(s.name); } catch (e) { event(`${s.name} kunde inte startas: ${e.message}`, 'bad', 'crash'); } }
+    if (kept.length) event('Körde redan och togs över: ' + kept.join(', ') + '.', 'info', 'info');
     if (ok.length) event('Startade automatiskt: ' + ok.join(', ') + '.', 'info', 'info'); }, 15000);
 }
 const beat = () => fs.writeFile(HEART, String(Date.now()), () => {});
@@ -846,7 +915,7 @@ async function summary(req) {
     if (v.updateAvailable) add('warn', `${v.name} har en uppdatering att installera.`);
     if (v.jobText && v.jobText !== 'Klar' && !v.job) add('warn', `${v.name}: ${v.jobText}`);
     return { name: v.name, running: v.running, online: v.online, busy: !!v.job || v.stopping, players: v.query ? v.query.players : null, max: v.query ? v.query.max : null, port: v.port, update: v.updateAvailable,
-      query: !!v.queryPort }; });   // query: false = spelet har ingen statusfråga, så "igång" är det bästa besked som finns
+      query: !!(v.queryPort || v.online || (v.status && !v.statusError)) }; });   // statusError: t.ex. saknat lösenord, då är "igång" bästa beskedet   // query: false = spelet har ingen statusfråga, så "igång" är det bästa besked som finns
   if (!cfg.totp && loopback(req) && fwd(req)) add('warn', 'Servern nås via nätet utan tvåstegsinloggning.');
   publicIp();
   return { host: os.hostname(), platform: WIN ? 'Windows' : 'Linux', uptime: os.uptime(), time: Date.now(), cpu: Math.round(cpuPct), mem: Math.round(mem * 100),
@@ -983,6 +1052,8 @@ async function api(req, res, url) {
     const hour = v => { const n = parseInt(v, 10); return n >= 0 && n <= 23 ? n : -1; };
     if (b.backupDir !== undefined) { const d = clean(b.backupDir, 300); if (/(^|[\\/])\.\.([\\/]|$)/.test(d)) throw new Error('Mappen för säkerhetskopior får inte gå uppåt med ..'); s.backupDir = d; }
     for (const k of ['autostart', 'autorestart', 'autoUpdate']) if (b[k] !== undefined) s[k] = !!b[k];
+    if (typeof b.statusPassword === 'string' && b.statusPassword) { s.statusPassword = clean(b.statusPassword, 200); R(s.id).sfToken = null; }   // tomt fält = behåll det gamla
+    if (b.statusPasswordClear) { delete s.statusPassword; R(s.id).sfToken = null; }
     if (b.restartAt !== undefined) s.restartAt = hour(b.restartAt);
     if (b.backupAt !== undefined) s.backupAt = hour(b.backupAt);
     if (b.backupKeep !== undefined) s.backupKeep = Math.min(100, Math.max(1, parseInt(b.backupKeep, 10) || 7));

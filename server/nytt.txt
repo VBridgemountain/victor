@@ -1,1 +1,1 @@
-Server-widgeten visar "igång" för spelservrar som saknar statusfråga (t.ex. Satisfactory och Return to Moria) i stället för "startar". Autostarten med datorn fungerar igen.
+Antal spelare för Satisfactory (ange serverns lösenord under Ändra) och Return to Moria. Spelservrar som redan kör tas över när V.I.C.T.O.R. Server startas om eller uppdateras, i stället för att en andra kopia startas.

@@ -319,6 +319,7 @@ function fillServer(x) {
           [...x.players].sort((a, b) => b.secs - a.secs).map(p => h('tr', null, h('td', { style: 'max-width:260px' }, p.name || '(ansluter …)'), h('td', null, p.score), h('td', null, fmtDur(p.secs))))))
       : h('p', { class: 'note', style: 'margin-top:0' }, x.players ? 'Ingen är ansluten just nu.' : 'Spelet lämnar inte ut någon spelarlista.')),
     x.jobText && !x.job && h('div', { class: 'err' }, x.jobText),
+    x.statusError && h('p', { class: 'note', style: 'color:var(--wait)' }, x.statusError),
     h('div', { class: 'row', style: 'margin:6px 0 0;gap:16px' }, [['autostart', 'Starta med datorn'], ['autorestart', 'Omstart vid krasch'], ['autoUpdate', 'Autouppdatera']].map(([k, t]) =>
       h('label', { class: 'chk', style: 'margin:0' }, h('input', { type: 'checkbox', checked: x[k], onchange: e => act('PATCH', `/api/servers/${x.id}`, { [k]: e.target.checked }).catch(() => { e.target.checked = !e.target.checked; }) }), t))),
     h('div', { class: 'chips' },
@@ -345,13 +346,19 @@ function editServer(x) {
     autostart: h('input', { type: 'checkbox', checked: x ? x.autostart : true }), autorestart: h('input', { type: 'checkbox', checked: x ? x.autorestart : true }),
     autoUpdate: h('input', { type: 'checkbox', checked: x ? x.autoUpdate : false }), restartAt: hourSel(x ? x.restartAt : -1, 'Ingen daglig omstart'),
     backupDir: h('input', { class: 'in', placeholder: 't.ex. saves (relativt till serverns mapp)' }), backupAt: hourSel(x ? x.backupAt : 4, 'Bara manuellt'),
-    backupKeep: h('input', { class: 'in', inputmode: 'numeric', value: x ? x.backupKeep : 7 }) }, err = h('div', { class: 'err' });
+    backupKeep: h('input', { class: 'in', inputmode: 'numeric', value: x ? x.backupKeep : 7 }),
+    statusPassword: h('input', { class: 'in', type: 'password', autocomplete: 'new-password', placeholder: x && x.hasStatusPassword ? 'sparat · lämna tomt för att behålla' : 'serverns anslutnings- eller adminlösenord' }) }, err = h('div', { class: 'err' });
+  const pwBox = h('div', null, h('label', null, 'Lösenord för att läsa antal spelare'), f.statusPassword,
+    h('p', { class: 'note' }, 'Satisfactory lämnar bara ut antal spelare till den som loggar in. Lösenordet sparas på servern och används bara för statusfrågan.'));
+  const showPw = () => { pwBox.style.display = String(f.appId.value).trim() === '1690800' ? '' : 'none'; };
+  f.appId.addEventListener('input', showPw);
   if (x) { f.name.value = x.name; f.appId.value = x.appId; f.cmd.value = x.cmd; f.port.value = x.port || ''; f.queryPort.value = x.queryPort || ''; f.backupDir.value = x.backupDir; }
   f.tpl.onchange = () => { const t = S.templates.find(v => v.key === f.tpl.value); if (!t) return;
-    f.name.value = t.name; f.appId.value = t.appId; f.cmd.value = win ? t.win : t.linux; f.port.value = t.port; f.queryPort.value = t.queryPort || ''; f.backupDir.value = t.backup || ''; };
+    f.name.value = t.name; f.appId.value = t.appId; f.cmd.value = win ? t.win : t.linux; f.port.value = t.port; f.queryPort.value = t.queryPort || ''; f.backupDir.value = t.backup || ''; showPw(); };
+  showPw();
   const go = async e => { e.preventDefault(); err.textContent = '';
     try { const j = await call('POST', '/api/servers', { id: x && x.id, name: f.name.value, appId: f.appId.value, cmd: f.cmd.value, port: f.port.value, queryPort: f.queryPort.value, dir: isNew ? f.dir.value : undefined, autostart: f.autostart.checked, autorestart: f.autorestart.checked, autoUpdate: f.autoUpdate.checked,
-      restartAt: f.restartAt.value, backupDir: f.backupDir.value, backupAt: f.backupAt.value, backupKeep: f.backupKeep.value });
+      restartAt: f.restartAt.value, backupDir: f.backupDir.value, backupAt: f.backupAt.value, backupKeep: f.backupKeep.value, statusPassword: f.statusPassword.value });
       await poll(); openServer(j.id); } catch (v) { err.textContent = v.message; } };
   modal(isNew ? 'Ny spelserver' : 'Ändra spelserver', h('form', { onsubmit: go },
     isNew && [h('label', null, 'Mall'), f.tpl],
@@ -360,7 +367,8 @@ function editServer(x) {
     h('label', null, 'Startkommando (körs i spelets mapp)'), f.cmd,
     h('p', { class: 'note' }, 'Mallarnas kommandon är startförslag. Byt servernamn och lösenord i kommandot innan du startar.'),
     h('div', { class: 'two' }, h('div', null, h('label', null, 'Spelport'), f.port), h('div', null, h('label', null, 'Port för statusförfrågan'), f.queryPort)),
-    h('p', { class: 'note' }, 'Statusförfrågan (Steams A2S) visar om servern är online och hur många som spelar. Lämna tom om spelet saknar stöd.'),
+    h('p', { class: 'note' }, 'Statusförfrågan (Steams A2S) visar om servern är online och hur många som spelar. Lämna tom om spelet saknar stöd. Satisfactory och Return to Moria läses på eget sätt och behöver ingen port här.'),
+    pwBox,
     isNew && [h('label', null, 'Mapp (valfritt)'), f.dir],
     h('label', null, 'Drift'),
     h('label', { class: 'chk' }, f.autostart, 'Starta med datorn (efter omstart eller strömavbrott)'),

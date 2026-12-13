@@ -1,9 +1,9 @@
 {
-    "version":  "1.1.1",
-    "notes":  "Server-widgeten visar \"igång\" för spelservrar som saknar statusfråga (t.ex. Satisfactory och Return to Moria) i stället för \"startar\". Autostarten med datorn fungerar igen.",
+    "version":  "1.2.0",
+    "notes":  "Antal spelare för Satisfactory (ange serverns lösenord under Ändra) och Return to Moria. Spelservrar som redan kör tas över när V.I.C.T.O.R. Server startas om eller uppdateras, i stället för att en andra kopia startas.",
     "date":  "2026-12-13",
     "zip":  "download/victor-server.zip",
-    "zipSha256":  "72b2b154d908612559159d8f75ca61b7c896b359cec275db45187a418e257158",
+    "zipSha256":  "9b012aae76a610dba0e093e2279fd7713e1a76dc8f3a29963a60589aff375d1c",
     "tgz":  "download/victor-server.tar.gz",
-    "tgzSha256":  "455845ff2eedca2a5167796723f35060b7f7b5e0894b5280d47267d9ab857339"
+    "tgzSha256":  "ea301a09a6e33f93948ef715382b71682a95d7c7b06e2a7288d075917e8c8194"
 }
