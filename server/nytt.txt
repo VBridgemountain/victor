@@ -1,1 +1,1 @@
-Nedladdningsbart program med genväg, uppdateringsknapp i panelen, QR-kod för tvåstegsinloggning och panelen kan installeras som app.
+Server-widgeten visar "igång" för spelservrar som saknar statusfråga (t.ex. Satisfactory och Return to Moria) i stället för "startar". Autostarten med datorn fungerar igen.

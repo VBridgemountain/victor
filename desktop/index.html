@@ -1363,6 +1363,7 @@ const TYPES = {
       const alarm = (key, text) => { if (seen.has(key)) return; seen.add(key); beep(); toast('SERVER', text, true); };
       const foot = () => el('div', { class: 'row', style: 'margin-top:10px;flex-wrap:wrap' },
         [['Panel', '/'], ['Labb', '/lab.html'], ['Spelhall', '/arcade.html']].map(([t, p]) => el('button', { class: 'btn', text: t, onclick: () => openUrl(d.url + p) })),
+        el('button', { class: 'btn', text: '↻', 'aria-label': 'Hämta status nu', onclick: () => load() }),
         el('button', { class: 'btn', text: '⚙', 'aria-label': 'Ändra serverns adress och nyckel', onclick: () => setup() }));
       const fail = (title, why) => { out.className = ''; out.textContent = '';
         out.append(el('div', { class: 'row', style: 'align-items:center;gap:8px' }, dot(BAD), el('b', { text: title })), el('div', { class: 'muted', style: 'margin-top:6px', text: why }), foot()); };
@@ -1393,9 +1394,10 @@ const TYPES = {
           kv('Ut / in', fR(s.net.txRate) + ' / ' + fR(s.net.rxRate)),
           kv('Publik IP', s.net.publicIp || 'okänd'), kv('Lokal IP', s.net.local.join(', ') || '–'), kv('Igång sedan', fD(s.uptime)),
           s.servers.length ? el('div', { class: 'muted mono', style: 'margin:10px 0 4px;font-size:10px;letter-spacing:.16em', text: 'SPELSERVRAR' }) : null,
-          s.servers.map(g => el('div', { class: 'row', style: 'align-items:center;gap:8px;padding:3px 0' }, dot(g.online ? OK : g.busy || g.running ? WARN : 'rgba(255,255,255,.25)'),
-            el('span', { class: 'grow', text: g.name }),
-            el('span', { class: 'muted mono', text: g.busy ? 'arbetar' : g.online ? `${g.players}/${g.max} online` : g.running ? 'startar' : 'stoppad' }))),
+          s.servers.map(g => { const up = g.running && g.query === false;   // spel utan statusfråga: igång är allt som går att veta
+            return el('div', { class: 'row', style: 'align-items:center;gap:8px;padding:3px 0' }, dot(g.online || up ? OK : g.busy || g.running ? WARN : 'rgba(255,255,255,.25)'),
+              el('span', { class: 'grow', text: g.name }),
+              el('span', { class: 'muted mono', text: g.busy ? 'arbetar' : g.online ? `${g.players}/${g.max} online` : up ? 'igång' : g.running ? 'startar' : 'stoppad' })); }),
           foot()].flat(2).filter(x => x != null));
       }
       load(); let n = 0; return () => { if (++n % 15 === 0) load(); };   // var 15:e sekund

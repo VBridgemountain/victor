@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.1.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.1.1';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -845,7 +845,8 @@ async function summary(req) {
     else if (v.running && v.queryPort && !v.online && Date.now() - v.startedAt > 180000) add('warn', `${v.name} är igång men svarar inte på statusförfrågan.`);
     if (v.updateAvailable) add('warn', `${v.name} har en uppdatering att installera.`);
     if (v.jobText && v.jobText !== 'Klar' && !v.job) add('warn', `${v.name}: ${v.jobText}`);
-    return { name: v.name, running: v.running, online: v.online, busy: !!v.job || v.stopping, players: v.query ? v.query.players : null, max: v.query ? v.query.max : null, port: v.port, update: v.updateAvailable }; });
+    return { name: v.name, running: v.running, online: v.online, busy: !!v.job || v.stopping, players: v.query ? v.query.players : null, max: v.query ? v.query.max : null, port: v.port, update: v.updateAvailable,
+      query: !!v.queryPort }; });   // query: false = spelet har ingen statusfråga, så "igång" är det bästa besked som finns
   if (!cfg.totp && loopback(req) && fwd(req)) add('warn', 'Servern nås via nätet utan tvåstegsinloggning.');
   publicIp();
   return { host: os.hostname(), platform: WIN ? 'Windows' : 'Linux', uptime: os.uptime(), time: Date.now(), cpu: Math.round(cpuPct), mem: Math.round(mem * 100),
