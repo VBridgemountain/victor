@@ -1,1 +1,1 @@
-Antal spelare för Satisfactory (ange serverns lösenord under Ändra) och Return to Moria. Spelservrar som redan kör tas över när V.I.C.T.O.R. Server startas om eller uppdateras, i stället för att en andra kopia startas.
+Uppdatera fungerar nu även när spelservern är igång: den sparas och stoppas, säkerhetskopieras, uppdateras och startas igen. Satisfactory sparas och stängs ordnat via serverns API om adminlösenordet är angivet under Ändra. Ordnad avstängning används också vid automatisk uppdatering och schemalagd omstart.

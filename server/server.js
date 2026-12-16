@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.2.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.2.1';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -241,19 +241,34 @@ const a2sPlayers = port => a2sAsk(port, Buffer.from([255, 255, 255, 255, 0x55]),
   return list;
 }, Buffer.from([255, 255, 255, 255]));   // spelarfrågan börjar alltid med en tom utmaning
 // Spel utan A2S men med en egen väg att läsa antal spelare. Svarar i samma form som a2s(): { name, map, players, max }.
-const STATUS = {
-  // Satisfactory: serverns HTTPS-API (självsignerat certifikat). Har servern ett anslutningslösenord krävs det, eller adminlösenordet.
-  1690800: { needsPassword: true, async ask(s) {
-    const r = R(s.id), host = ((s.cmd || '').match(/-Multihome=([\d.]+)/i) || [])[1] || '127.0.0.1', port = s.port || 7777;
-    const call = (fn, data, token) => new Promise(res => {
-      const body = JSON.stringify(data ? { function: fn, data } : { function: fn });
-      const q = https.request({ host, port, path: '/api/v1', method: 'POST', rejectUnauthorized: false, timeout: 3000,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, p => {
-        let t = ''; p.on('data', d => { t += d; if (t.length > 65536) q.destroy(); });
-        p.on('end', () => { try { res({ status: p.statusCode, json: JSON.parse(t || '{}') }); } catch { res({ status: p.statusCode, json: {} }); } });
-      });
-      q.on('error', () => res(null)); q.on('timeout', () => q.destroy()); q.end(body);
+// Satisfactory: ett anrop till serverns HTTPS-API (självsignerat certifikat). Ger { status, json } eller null.
+function sfCall(s, fn, data, token, timeout = 3000) {
+  const host = ((s.cmd || '').match(/-Multihome=([\d.]+)/i) || [])[1] || '127.0.0.1', port = s.port || 7777;
+  return new Promise(res => {
+    const body = JSON.stringify(data ? { function: fn, data } : { function: fn });
+    const q = https.request({ host, port, path: '/api/v1', method: 'POST', rejectUnauthorized: false, timeout,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, p => {
+      let t = ''; p.on('data', d => { t += d; if (t.length > 65536) q.destroy(); });
+      p.on('end', () => { try { res({ status: p.statusCode, json: JSON.parse(t || '{}') }); } catch { res({ status: p.statusCode, json: {} }); } });
     });
+    q.on('error', () => res(null)); q.on('timeout', () => q.destroy()); q.end(body);
+  });
+}
+const STATUS = {
+  // Satisfactory: serverns HTTPS-API. Har servern ett anslutningslösenord krävs det, eller adminlösenordet.
+  1690800: { needsPassword: true,
+  // Ordnad avstängning: sparar världen och ber servern stänga sig själv. Kräver adminlösenordet. Ger en beskrivning, eller '' om det inte gick.
+  async shutdown(s) {
+    if (!s.statusPassword) return '';
+    const a = await sfCall(s, 'PasswordLogin', { MinimumPrivilegeLevel: 'Administrator', Password: s.statusPassword });
+    const tok = a && a.json.data && a.json.data.authenticationToken; if (!tok) return '';
+    const sv = await sfCall(s, 'SaveGame', { SaveName: 'victor_' + stamp() }, tok, 120000);
+    const saved = !!sv && sv.status < 300;
+    await sfCall(s, 'Shutdown', null, tok, 10000);
+    return saved ? 'sparades och stängdes ordnat' : 'stängdes ordnat (sparningen bekräftades inte)';
+  },
+  async ask(s) {
+    const r = R(s.id), call = (fn, data, token) => sfCall(s, fn, data, token);
     const login = async () => {
       const tries = s.statusPassword ? [['PasswordLogin', { MinimumPrivilegeLevel: 'Client', Password: s.statusPassword }], ['PasswordLogin', { MinimumPrivilegeLevel: 'Administrator', Password: s.statusPassword }]]
                                      : [['PasswordlessLogin', { MinimumPrivilegeLevel: 'Client' }]];
@@ -333,7 +348,18 @@ function crashed(s) {
   } else event(`${s.name} har stannat oväntat` + (s.autorestart ? ' flera gånger i rad och startas inte om automatiskt.' : '.'), 'bad', 'crash');
 }
 // Väntar tills en server har stängts (högst en minut)
-const stopAndWait = async s => { stopServer(s); for (let i = 0; i < 60 && alive(s.pid); i++) await new Promise(r => setTimeout(r, 1000)); s.pid = alive(s.pid) ? s.pid : 0; };
+// Försöker först stänga ordnat (spelet sparar), och tvingar bara om det inte går eller tar för lång tid.
+const stopAndWait = async s => {
+  const wait = async n => { for (let i = 0; i < n && alive(s.pid); i++) await new Promise(r => setTimeout(r, 1000)); };
+  const g = alive(s.pid) && STATUS[s.appId] && STATUS[s.appId].shutdown;
+  if (g) {
+    const r = R(s.id); s.wanted = false; r.stopping = true; save();
+    const how = await g(s).catch(() => '');
+    if (how) { await wait(90); if (!alive(s.pid)) event(`${s.name} ${how}.`, 'info', 'info'); }
+  }
+  if (alive(s.pid)) { stopServer(s); await wait(60); }
+  s.pid = alive(s.pid) ? s.pid : 0;
+};
 
 // ------------------------------------------------------------------ säkerhetskopior av spelvärldar
 // Mappen som ska sparas anges per server (relativt till serverns mapp). Kopiorna packas med tar, som finns i både Windows 10+ och Linux.
@@ -1074,8 +1100,19 @@ async function api(req, res, url) {
     if (m !== 'POST') return send(res, 405, { error: 'Fel metod.' });
     if (sm[2] === 'start') startServer(s);
     else if (sm[2] === 'stop') stopServer(s);
-    else if (sm[2] === 'update') { if (alive(s.pid)) throw new Error('Stoppa servern innan den uppdateras.');
-      (async () => { if (s.backupDir && fs.existsSync(bkSrc(s))) await backupServer(s, 'fore-uppdatering').catch(e => event(`${s.name}: ${e.message}`, 'warn', 'jobs')); await updateServer(s); })().catch(e => { R(s.id).jobText = e.message; }); }
+    else if (sm[2] === 'update') {   // är servern igång: spara och stoppa, säkerhetskopiera, uppdatera och starta igen
+      const r = R(s.id); if (r.job) throw new Error('Servern arbetar redan med något. Vänta tills det är klart.');
+      const was = alive(s.pid);
+      if (was) { r.job = 'stopping'; r.jobText = 'Sparar och stoppar servern före uppdateringen …'; }
+      (async () => {
+        if (was) { try { await stopAndWait(s); } finally { r.job = null; }
+          if (alive(s.pid)) throw new Error('Servern gick inte att stoppa, så uppdateringen avbröts.'); }
+        if (s.backupDir && fs.existsSync(bkSrc(s))) await backupServer(s, 'fore-uppdatering').catch(e => event(`${s.name}: ${e.message}`, 'warn', 'jobs'));
+        await updateServer(s);
+        if (!was) return;
+        if (r.jobText === 'Klar') { s.wanted = true; startServer(s); event(`${s.name} uppdaterades till build ${installedBuild(s)} och startades igen.`, 'info', 'info'); }
+        else event(`${s.name}: uppdateringen misslyckades och servern startades inte igen. ${r.jobText}`, 'bad', 'jobs');
+      })().catch(e => { r.job = null; r.jobText = e.message; }); }
     else if (sm[2] === 'check') checkServer(s).catch(e => { R(s.id).jobText = e.message; });
     else return send(res, 404, { error: 'Okänt kommando.' });
     return send(res, 200, { ok: true });

@@ -328,7 +328,11 @@ function fillServer(x) {
       x.backupDir && h('span', null, x.backups + ' KOPIOR' + (x.lastBackup ? ' · SENAST ' + fmtTime(x.lastBackup) : ''))),
     h('div', { class: 'row' },
       x.running ? h('button', { class: 'btn red', disabled: busy, onclick: () => P('stop') }, 'Stoppa') : h('button', { class: 'btn pri', disabled: busy || !x.ready, onclick: () => { logKind = 'game'; P('start'); } }, 'Starta'),
-      h('button', { class: 'btn', disabled: busy || x.running, onclick: () => { logKind = 'steam'; P('update'); } }, x.installed ? 'Uppdatera' : 'Installera'),
+      h('button', { class: 'btn', disabled: busy, onclick: () => {
+        if (x.running && !confirm(`${x.name} är igång${x.query ? ' med ' + x.query.players + ' spelare' : ''}.\n\nDen sparas och stoppas, uppdateras och startas sedan igen.`
+          + (x.appId == 1690800 && !x.hasStatusPassword ? '\n\nObs: utan adminlösenordet (Ändra → Lösenord för att läsa antal spelare) kan panelen inte be servern spara först, utan stänger den direkt.' : '')
+          + (x.appId != 1690800 ? '\n\nDet här spelet har inget sätt att be om sparning, så servern stängs direkt. Spelet sparar själv med jämna mellanrum.' : '') + '\n\nFortsätta?')) return;
+        logKind = 'steam'; P('update'); } }, x.installed ? 'Uppdatera' : 'Installera'),
       h('button', { class: 'btn', disabled: busy, onclick: () => { logKind = 'steam'; P('check'); } }, 'Sök uppdatering'),
       h('button', { class: 'btn', onclick: () => editServer(x) }, 'Ändra'),
       h('button', { class: 'btn', disabled: busy, onclick: () => openBackups(x) }, 'Säkerhetskopior'),

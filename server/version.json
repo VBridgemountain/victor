@@ -1,9 +1,9 @@
 {
-    "version":  "1.2.0",
-    "notes":  "Antal spelare för Satisfactory (ange serverns lösenord under Ändra) och Return to Moria. Spelservrar som redan kör tas över när V.I.C.T.O.R. Server startas om eller uppdateras, i stället för att en andra kopia startas.",
-    "date":  "2026-12-13",
+    "version":  "1.2.1",
+    "notes":  "Uppdatera fungerar nu även när spelservern är igång: den sparas och stoppas, säkerhetskopieras, uppdateras och startas igen. Satisfactory sparas och stängs ordnat via serverns API om adminlösenordet är angivet under Ändra. Ordnad avstängning används också vid automatisk uppdatering och schemalagd omstart.",
+    "date":  "2026-12-16",
     "zip":  "download/victor-server.zip",
-    "zipSha256":  "9b012aae76a610dba0e093e2279fd7713e1a76dc8f3a29963a60589aff375d1c",
+    "zipSha256":  "9f75c1bf47ab8439ebd1b88226495f84df6ad20133665b6b0df3d68c54becda0",
     "tgz":  "download/victor-server.tar.gz",
-    "tgzSha256":  "ea301a09a6e33f93948ef715382b71682a95d7c7b06e2a7288d075917e8c8194"
+    "tgzSha256":  "4e75427360db96cc1e6874d2f8f61eac174494c2adfc162de615515d349c717c"
 }
