@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.3.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.4.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -385,14 +385,20 @@ function crashed(s) {
   const r = R(s.id), now = Date.now(); r.crashes = (r.crashes || []).filter(t => now - t < 900000); r.crashes.push(now);
   if (cfg.maintenance) return event(`${s.name} har stannat (underhållsläge, startas inte om).`, 'info', 'crash');
   if (s.autorestart && r.crashes.length <= 3) {
-    event(`${s.name} stannade oväntat och startas om.`, 'warn', 'crash');
+    event(`${s.name} stannade oväntat och startas om.`, 'warn', 'crash'); botSay(`💥 **${s.name}** stannade oväntat och startas om.`);
     setTimeout(() => { try { if (!alive(s.pid) && s.wanted) startServer(s); } catch (e) { event(`${s.name} kunde inte startas om: ${e.message}`, 'bad', 'crash'); } }, 10000);
   } else event(`${s.name} har stannat oväntat` + (s.autorestart ? ' flera gånger i rad och startas inte om automatiskt.' : '.'), 'bad', 'crash');
 }
 // Väntar tills en server har stängts (högst en minut)
 // Försöker först stänga ordnat (spelet sparar), och tvingar bara om det inte går eller tar för lång tid.
-const stopAndWait = async s => {
+const stopAndWait = async (s, why = '') => {
   const wait = async n => { for (let i = 0; i < n && alive(s.pid); i++) await new Promise(r => setTimeout(r, 1000)); };
+  if (alive(s.pid) && botOn()) {   // varna i Discord; spelar någon får de en minut på sig att hoppa ur
+    const q = R(s.id).query, n = q ? q.players : (R(s.id).players || []).length;
+    if (n > 0) { R(s.id).stopping = true; await botSay(`⚠️ **${s.name}** stängs om ${BOT_WARN} sekunder${why ? ' (' + why + ')' : ''}. Hoppa ur nu så att inget går förlorat!`);
+      await new Promise(r => setTimeout(r, BOT_WARN * 1000)); }
+    else botSay(`⏹️ **${s.name}** stängs nu${why ? ' (' + why + ')' : ''}.`);
+  }
   const g = alive(s.pid) && STATUS[s.appId] && STATUS[s.appId].shutdown;
   if (g) {
     const r = R(s.id); s.wanted = false; r.stopping = true; save();
@@ -488,6 +494,66 @@ async function watchSystem() {   // meddelar en allvarlig systemvarning en gång
   for (const k of [...alerted]) if (!bad.some(x => x.key === k)) alerted.delete(k);
 }
 
+// ------------------------------------------------------------------ Discord-bot: /status och meddelanden i en kanal
+// Boten loggar in med sin token över Discords gateway (WebSocket, Node.js 22+) och svarar på /status. Den skriver i den valda
+// kanalen när en spelserver startar, ska stängas (med en minuts varning om någon spelar), har uppdaterats eller har kraschat.
+const DAPI = 'https://discord.com/api/v10', BOT_WARN = 60;
+const bot = { ws: null, hb: null, seq: null, user: '', error: '', ready: false, retry: 0, setupFor: '' };
+const botOn = () => { const b = cfg.bot; return !!(b && b.on && b.token && b.channel); };
+async function dReq(method, p, data) {
+  const r = await fetch(DAPI + p, { method, signal: AbortSignal.timeout(10000), body: data ? JSON.stringify(data) : undefined,
+    headers: { Authorization: 'Bot ' + cfg.bot.token, 'Content-Type': 'application/json', 'User-Agent': 'DiscordBot (https://github.com/VBridgemountain/victor, 1)' } });
+  if (!r.ok) { const t = await r.text().catch(() => ''); let msg = ''; try { msg = JSON.parse(t).message; } catch { }
+    throw new Error(r.status === 401 ? 'Discord godkänner inte token.' : r.status === 403 || r.status === 404 ? 'Boten kommer inte åt kanalen. Kontrollera kanal-ID och att boten är med på servern med rätt att skriva där.' : `Discord svarade ${r.status}${msg ? ': ' + msg : ''}`); }
+  return r.status === 204 ? null : r.json();
+}
+function botSay(text) {
+  if (!botOn() || cfg.maintenance) return Promise.resolve();
+  return dReq('POST', `/channels/${cfg.bot.channel}/messages`, { content: text, allowed_mentions: { parse: [] } }).then(() => { bot.error = ''; }, e => { bot.error = e.message; });
+}
+function statusEmbed() {
+  const lines = cfg.servers.map(s => {
+    const v = serverView(s), names = v.players && v.players.length ? ': ' + v.players.map(p => p.name).filter(Boolean).join(', ') : '';
+    const who = v.query ? `${v.query.players}/${v.query.max} spelare` : v.players ? `${v.players.length} spelare` : 'igång';
+    const state = v.job === 'update' ? 'uppdateras' : !v.running ? 'av' : v.stopping || v.job === 'stopping' ? 'stängs' : who + names;
+    return `${!v.running ? '🔴' : v.job || v.stopping ? '🟡' : '🟢'} **${s.name}**: ${state}${v.updateAvailable ? ' · uppdatering finns' : ''}`;
+  });
+  const mem = Math.round((1 - os.freemem() / os.totalmem()) * 100);
+  return { title: 'Spelservrar', description: (lines.join('\n') || 'Inga spelservrar.').slice(0, 4000), color: 0x3ba55d,
+    footer: { text: `Processor ${Math.round(cpuPct)} % · minne ${mem} %` }, timestamp: new Date().toISOString() };
+}
+function botStop() { clearInterval(bot.hb); const ws = bot.ws; bot.ws = null; bot.ready = false; if (ws) try { ws.close(); } catch { } }
+async function botStart() {
+  botStop(); if (!cfg.bot || !cfg.bot.on || !cfg.bot.token) return;
+  if (typeof WebSocket === 'undefined') { bot.error = 'Boten kräver Node.js 22 eller nyare.'; return; }
+  if (bot.setupFor !== cfg.bot.token) {   // registrera /status en gång per token
+    try {
+      const me = await dReq('GET', '/applications/@me'); bot.user = me.name; cfg.bot.appId = me.id; save();
+      await dReq('PUT', `/applications/${me.id}/commands`, [{ name: 'status', description: 'Visa vilka spelservrar som är igång och hur många som spelar', type: 1 }]);
+      bot.setupFor = cfg.bot.token;
+    } catch (e) { bot.error = e.message; return; }
+  }
+  const ws = bot.ws = new WebSocket('wss://gateway.discord.gg/?v=10&encoding=json'), send = o => { try { ws.send(JSON.stringify(o)); } catch { } };
+  ws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.s != null) bot.seq = m.s;
+    if (m.op === 10) { clearInterval(bot.hb); bot.hb = setInterval(() => send({ op: 1, d: bot.seq }), m.d.heartbeat_interval);
+      send({ op: 2, d: { token: cfg.bot.token, intents: 0, properties: { os: process.platform, browser: 'victor-server', device: 'victor-server' } } }); }
+    else if (m.op === 1) send({ op: 1, d: bot.seq });
+    else if (m.op === 7 || m.op === 9) { try { ws.close(); } catch { } }
+    else if (m.t === 'READY') { bot.ready = true; bot.error = ''; bot.retry = 0; }
+    else if (m.t === 'INTERACTION_CREATE' && m.d.type === 2 && m.d.data && m.d.data.name === 'status')
+      fetch(`${DAPI}/interactions/${m.d.id}/${m.d.token}/callback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({ type: 4, data: { embeds: [statusEmbed()], allowed_mentions: { parse: [] } } }) }).catch(() => {});
+  };
+  ws.onerror = () => {};
+  ws.onclose = e => {
+    clearInterval(bot.hb); bot.ready = false; if (bot.ws !== ws) return; bot.ws = null;
+    if ([4004, 4010, 4011, 4012, 4013, 4014].includes(e.code)) { bot.error = e.code === 4004 ? 'Discord godkänner inte token.' : 'Discord stängde anslutningen (kod ' + e.code + ').'; return; }
+    bot.retry = Math.min(bot.retry + 1, 6); setTimeout(() => { if (!bot.ws && cfg.bot && cfg.bot.on) botStart().catch(() => {}); }, 5000 * bot.retry);
+  };
+}
+
 // ------------------------------------------------------------------ schema: daglig omstart, säkerhetskopia och uppdatering
 const ran = new Map();   // vad som redan körts i dag, så att inget körs två gånger
 const today = () => new Date().toDateString();
@@ -497,7 +563,7 @@ async function scheduler() {
   for (const s of cfg.servers) {
     const once = (what, fn) => { const k = s.id + what; if (ran.get(k) === today()) return; ran.set(k, today()); fn().catch(e => event(`${s.name}: ${e.message}`, 'bad', 'jobs')); };
     if (s.backupAt >= 0 && s.backupAt === hr && s.backupDir) once('backup', async () => { await backupServer(s, 'daglig'); });
-    if (s.restartAt >= 0 && s.restartAt === hr && alive(s.pid)) once('restart', async () => { await stopAndWait(s); startServer(s); event(`${s.name} startades om enligt schemat.`, 'info', 'info'); });
+    if (s.restartAt >= 0 && s.restartAt === hr && alive(s.pid)) once('restart', async () => { await stopAndWait(s, 'schemalagd omstart'); startServer(s); event(`${s.name} startades om enligt schemat.`, 'info', 'info'); botSay(`🟢 **${s.name}** är igång igen efter schemalagd omstart.`); });
     if (s.autoUpdate && hr === (s.restartAt >= 0 ? s.restartAt : 5)) once('update', () => autoUpdate(s));
   }
 }
@@ -524,11 +590,12 @@ async function autoUpdate(s) {   // uppdaterar bara när ingen spelar; tar en s�
   if (v.running && v.query && v.query.players > 0) { event(`${s.name} har en uppdatering men ${v.query.players} spelar just nu. Försöker igen i morgon.`, 'warn', 'jobs'); return; }
   const was = v.running;
   if (s.backupDir) await backupServer(s, 'fore-uppdatering');
-  if (was) await stopAndWait(s);
+  if (was) await stopAndWait(s, 'uppdatering');
   await updateServer(s);
   if (r.jobText !== 'Klar') throw new Error('uppdateringen misslyckades: ' + r.jobText);
   if (was) { s.wanted = true; startServer(s); }
   event(`${s.name} uppdaterades till build ${installedBuild(s)}.`, 'info', 'info');
+  botSay(`✅ **${s.name}** är uppdaterad till build ${installedBuild(s)}${was ? ' och igång igen' : ''}.`);
 }
 
 // ------------------------------------------------------------------ datorn: start, avbrott, omstart och avstängning
@@ -560,7 +627,7 @@ function startup() {
       if (await adopt(s)) { s.wanted = true; save(); kept.push(s.name); continue; }   // kör redan (agenten startades om): ta över, starta inte en till
       try { startServer(s); ok.push(s.name); } catch (e) { event(`${s.name} kunde inte startas: ${e.message}`, 'bad', 'crash'); } }
     if (kept.length) event('Körde redan och togs över: ' + kept.join(', ') + '.', 'info', 'info');
-    if (ok.length) event('Startade automatiskt: ' + ok.join(', ') + '.', 'info', 'info'); }, 15000);
+    if (ok.length) { event('Startade automatiskt: ' + ok.join(', ') + '.', 'info', 'info'); botSay('🟢 Startade: ' + ok.map(n => '**' + n + '**').join(', ') + '.'); } }, 15000);
 }
 const beat = () => fs.writeFile(HEART, String(Date.now()), () => {});
 // Startar agenten automatiskt med datorn? (Windows: schemalagd uppgift, Linux: systemd-tjänst)
@@ -940,6 +1007,8 @@ async function status() {
     power: { ...power, autostart: await checkAutostart(), service: SERVICE, macs: macs() }, events: recentEvents(12), totpOn: !!cfg.totp,
     notify: (n => ({ ntfy: n.ntfy || '', ntfyOn: n.ntfyOn !== false, discord: !!n.discord, discordName: n.discordName || '', discordOn: n.discordOn !== false,
       events: Object.fromEntries(Object.keys(KINDS).map(k => [k, wants(k)])), error: notifyErr }))(cfg.notify || {}),
+    bot: { on: !!(cfg.bot && cfg.bot.on), hasToken: !!(cfg.bot && cfg.bot.token), channel: (cfg.bot && cfg.bot.channel) || '', user: bot.user, ready: bot.ready, error: bot.error,
+      invite: cfg.bot && cfg.bot.appId ? `https://discord.com/oauth2/authorize?client_id=${cfg.bot.appId}&scope=bot%20applications.commands&permissions=19456` : '' },
     maintenance: !!cfg.maintenance, admin: await adminRights(),
   };
 }
@@ -1092,6 +1161,18 @@ async function api(req, res, url) {
     if (b.arcadeUrl != null) { const u = clean(b.arcadeUrl, 200).replace(/\/+$/, ''); if (u && !/^https?:\/\/[\w.:-]+$/.test(u)) throw new Error('Spelhallens adress ska se ut som https://namn.exempel.se'); cfg.arcadeUrl = u; }
     save(); return send(res, 200, { ok: true });
   }
+  if (p === '/api/bot' && m === 'POST') {   // Discord-boten: token, kanal, av/på och testmeddelande
+    const b = await body(req), c = cfg.bot = cfg.bot || {};
+    if (typeof b.token === 'string' && b.token.trim()) { c.token = clean(b.token, 200); bot.setupFor = ''; delete c.appId; bot.user = ''; }
+    if (b.removeToken) { delete c.token; delete c.appId; bot.setupFor = ''; bot.user = ''; c.on = false; }
+    if (b.channel !== undefined) { const ch = String(b.channel).trim();
+      if (ch && !/^\d{15,25}$/.test(ch)) throw new Error('Kanal-ID ska vara en lång sifferkod. Högerklicka på kanalen i Discord → Kopiera kanal-ID (kräver utvecklarläge).'); c.channel = ch; }
+    if (b.on != null) c.on = !!b.on;
+    save(); bot.error = ''; await botStart();
+    if (b.test) { if (!botOn()) throw new Error('Fyll i token och kanal-ID och slå på boten först.');
+      await botSay('👋 V.I.C.T.O.R. Server är kopplad. Skriv /status för att se spelservrarna.'); if (bot.error) throw new Error(bot.error); }
+    return send(res, 200, { ok: true, user: bot.user, error: bot.error });
+  }
   if (p === '/api/notify' && m === 'POST') {   // notisinställningar
     const b = await body(req), n = cfg.notify = cfg.notify || {};
     if (b.ntfyOn != null) n.ntfyOn = !!b.ntfyOn;
@@ -1157,19 +1238,20 @@ async function api(req, res, url) {
     if (sm[2] === 'backup' && m === 'POST') { const name = await backupServer(s, 'manuell'); return send(res, 200, { ok: true, name }); }
     if (sm[2] === 'restore' && m === 'POST') { const b = await body(req); await restoreServer(s, String(b.name || '')); return send(res, 200, { ok: true }); }
     if (m !== 'POST') return send(res, 405, { error: 'Fel metod.' });
-    if (sm[2] === 'start') startServer(s);
-    else if (sm[2] === 'stop') stopServer(s);
+    if (sm[2] === 'start') { startServer(s); botSay(`🟢 **${s.name}** startas.`); }
+    else if (sm[2] === 'stop') { if (alive(s.pid)) botSay(`⏹️ **${s.name}** stängs nu.`); stopServer(s); }
     else if (sm[2] === 'update') {   // är servern igång: spara och stoppa, säkerhetskopiera, uppdatera och starta igen
       const r = R(s.id); if (r.job) throw new Error('Servern arbetar redan med något. Vänta tills det är klart.');
       const was = alive(s.pid);
       if (was) { r.job = 'stopping'; r.jobText = 'Sparar och stoppar servern före uppdateringen …'; }
       (async () => {
-        if (was) { try { await stopAndWait(s); } finally { r.job = null; }
+        if (was) { try { await stopAndWait(s, 'uppdatering'); } finally { r.job = null; }
           if (alive(s.pid)) throw new Error('Servern gick inte att stoppa, så uppdateringen avbröts.'); }
         if (s.backupDir && fs.existsSync(bkSrc(s))) await backupServer(s, 'fore-uppdatering').catch(e => event(`${s.name}: ${e.message}`, 'warn', 'jobs'));
         await updateServer(s);
-        if (!was) return;
-        if (r.jobText === 'Klar') { s.wanted = true; startServer(s); event(`${s.name} uppdaterades till build ${installedBuild(s)} och startades igen.`, 'info', 'info'); }
+        if (!was) { if (r.jobText === 'Klar') botSay(`✅ **${s.name}** är uppdaterad till build ${installedBuild(s)}.`); return; }
+        if (r.jobText === 'Klar') { s.wanted = true; startServer(s); event(`${s.name} uppdaterades till build ${installedBuild(s)} och startades igen.`, 'info', 'info');
+          botSay(`✅ **${s.name}** är uppdaterad till build ${installedBuild(s)} och igång igen.`); }
         else event(`${s.name}: uppdateringen misslyckades och servern startades inte igen. ${r.jobText}`, 'bad', 'jobs');
       })().catch(e => { r.job = null; r.jobText = e.message; }); }
     else if (sm[2] === 'check') checkServer(s).catch(e => { R(s.id).jobText = e.message; });
@@ -1199,5 +1281,6 @@ mkServer(async (req, res) => {
 });
 
 sampleCpu(); sampleNet(); startup(); beat();
+botStart().catch(() => {});
 setInterval(sampleCpu, 2000); setInterval(sampleNet, 2000); setInterval(() => sampleServers().catch(() => {}), 8000);
 setInterval(beat, 60000); setTimeout(() => checkUpdate().catch(() => {}), 20000); setInterval(() => checkUpdate().catch(() => {}), 6 * 3600e3); setInterval(() => scheduler().catch(() => {}), 60000); setInterval(() => watchSystem().catch(() => {}), 300000);

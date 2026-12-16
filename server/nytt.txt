@@ -1,1 +1,1 @@
-Panelen läser Satisfactorys logg löpande: visar vilka som är inne och de senaste anslutningarna, och kan skicka notis när någon ansluter eller lämnar (Drift och notiser). Spelservrar som redan finns på datorn kan läggas till via data/import-servers.json.
+Discord-bot: svarar på /status och skriver i en kanal när en spelserver startar, ska stängas (en minuts varning om någon spelar), har uppdaterats eller har kraschat. Ställs in under Drift och notiser.

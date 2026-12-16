@@ -248,6 +248,7 @@ function render() {
     !pw.autostart && h('p', { class: 'note', style: 'margin:2px 0 6px' }, s.platform === 'win' ? 'Kör installera-autostart.cmd i mappen server på serverdatorn, så startar allt av sig självt efter strömavbrott och omstarter.' : 'Kör sudo sh autostart-linux.sh i mappen server på serverdatorn.'),
     h('div', { class: 'kv' }, h('span', null, 'Notiser till telefonen'), h('span', { style: (s.notify.ntfy && s.notify.ntfyOn) || (s.notify.discord && s.notify.discordOn) ? 'color:var(--ok)' : '' },
       s.notify.error ? 'fel' : [s.notify.ntfy && s.notify.ntfyOn && 'ntfy', s.notify.discord && s.notify.discordOn && 'Discord'].filter(Boolean).join(' + ') || 'av')),
+    s.bot && s.bot.on && h('div', { class: 'kv' }, h('span', null, 'Discord-bot'), h('span', { style: s.bot.ready ? 'color:var(--ok)' : 'color:var(--wait)' }, s.bot.ready ? (s.bot.user || 'igång') : s.bot.error ? 'fel' : 'ansluter …')),
     h('div', { class: 'kv' }, h('span', null, 'V.I.C.T.O.R. Server'), h('span', { style: s.update.available ? 'color:var(--wait)' : '' },
       'version ' + s.version + (s.update.busy ? ' · uppdaterar …' : s.update.available ? ' · ' + s.update.latest + ' finns' : ''))),
     h('div', { class: 'row' }, h('button', { class: 'btn' + (s.update.available ? ' pri' : ''), onclick: openUpdate }, s.update.available ? 'Uppdatera till ' + s.update.latest + ' …' : 'Sök efter uppdatering …')),
@@ -472,8 +473,12 @@ function openNotify() {
               ['players', 'Någon ansluter till eller lämnar en spelserver']];
   const ev = EV.map(([k, t]) => [k, ...cb(n.events[k], t)]);
   let dropDiscord = false;
+  // Discord-boten (/status och meddelanden i en kanal)
+  const bt = S.bot || {}, [btL, btOn] = cb(bt.on, 'Använd en Discord-bot'), btTok = h('input', { class: 'in', type: 'password', autocomplete: 'off', placeholder: bt.hasToken ? 'sparad · lämna tomt för att behålla' : 'botens token från Discords utvecklarportal' }),
+        btCh = h('input', { class: 'in', placeholder: 'kanal-ID, t.ex. 1234567890123456789', value: bt.channel || '' });
+  const saveBot = test => call('POST', '/api/bot', { on: btOn.checked, token: btTok.value.trim() || undefined, channel: btCh.value.trim(), test });
   const sendIt = async test => { err.textContent = '';
-    try { await call('POST', '/api/notify', { ntfy: ntfy.value.trim(), ntfyOn: ntOn.checked, discord: dropDiscord ? '' : dc.value.trim() || undefined, discordOn: dcOn.checked,
+    try { await saveBot(test && btOn.checked); await call('POST', '/api/notify', { ntfy: ntfy.value.trim(), ntfyOn: ntOn.checked, discord: dropDiscord ? '' : dc.value.trim() || undefined, discordOn: dcOn.checked,
         events: Object.fromEntries(ev.map(([k, , c]) => [k, c.checked])), test });
       toast(test ? 'Sparat. Testnotisen är skickad.' : 'Sparat.'); await poll(); if (test) openNotify(); else closeModal(); }
     catch (v) { err.textContent = v.message; } };
@@ -492,6 +497,12 @@ function openNotify() {
     dc,
     h('p', { class: 'note' }, (n.discord ? 'Byta kanal eller server: ' : 'Koppla: ') + 'i Discord, öppna kanalens inställningar → Integrationer → Webhooks → Ny webhook → Kopiera URL, och klistra in den här. Webhookens namn är det som står som avsändare.'),
     n.discord && h('div', { class: 'row', style: 'margin-top:0' }, h('button', { class: 'btn red', type: 'button', onclick: e => { dropDiscord = true; dc.value = ''; dcOn.checked = false; e.target.textContent = 'Tas bort när du sparar'; e.target.disabled = true; } }, 'Koppla bort Discord')),
+    h('label', null, 'Discord-bot'), btL,
+    h('p', { class: 'note', style: 'margin:0 0 6px' }, bt.ready ? 'Inloggad som ' + (bt.user || 'boten') + '. Skriv /status i Discord.' : bt.error ? '' : bt.on ? 'Ansluter …' : 'Boten svarar på /status och skriver i kanalen när en server startar, ska stängas (en minuts varning om någon spelar), har uppdaterats eller har kraschat.'),
+    bt.error && h('p', { class: 'err', style: 'margin:0 0 6px' }, bt.error),
+    btTok, btCh,
+    bt.invite && h('div', { class: 'row', style: 'margin-top:6px' }, h('a', { class: 'btn', href: bt.invite, target: '_blank', rel: 'noopener' }, 'Bjud in boten till din Discord-server')),
+    h('p', { class: 'note' }, 'Token: discord.com/developers → din applikation → Bot → Reset Token. Kanal-ID: slå på utvecklarläge i Discord (Inställningar → Avancerat), högerklicka på kanalen → Kopiera kanal-ID.'),
     h('label', null, 'Skicka notis när'), ev.map(([, l]) => l),
     n.error && h('p', { class: 'err' }, 'Senaste notisen gick inte fram: ' + n.error), err,
     h('div', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => sendIt(false) }, 'Spara'), h('button', { class: 'btn', onclick: () => sendIt(true) }, 'Spara och skicka test'))));

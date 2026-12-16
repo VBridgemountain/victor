@@ -1,9 +1,9 @@
 {
-    "version":  "1.3.0",
-    "notes":  "Panelen läser Satisfactorys logg löpande: visar vilka som är inne och de senaste anslutningarna, och kan skicka notis när någon ansluter eller lämnar (Drift och notiser). Spelservrar som redan finns på datorn kan läggas till via data/import-servers.json.",
+    "version":  "1.4.0",
+    "notes":  "Discord-bot: svarar på /status och skriver i en kanal när en spelserver startar, ska stängas (en minuts varning om någon spelar), har uppdaterats eller har kraschat. Ställs in under Drift och notiser.",
     "date":  "2026-12-16",
     "zip":  "download/victor-server.zip",
-    "zipSha256":  "e0baf2c26c24d051be54e54e9bf40415797d21c4ec0b2b69a43e73d8b481bf70",
+    "zipSha256":  "0cbdb95485ade5e76b36fbf6b79db76f0da27fa3113a1a04d5e1ee473b5b8332",
     "tgz":  "download/victor-server.tar.gz",
-    "tgzSha256":  "ac48afef2952075a002e6cc1de3a7bbe2d7024df9bf7260ed62382b71a61e0c8"
+    "tgzSha256":  "6ef3f4ae12bbc7beb06ff50938d2b37d984b801567ba934afe41b298b00b0eb5"
 }
