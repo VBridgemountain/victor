@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.2.2';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.3.0';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -295,6 +295,46 @@ const STATUS = {
     } catch { return null; }
   } },
 };
+// Spel som skriver anslutningar i sin egen logg: panelen läser loggen löpande och vet vilka som är inne, även när
+// spelet inte själv lämnar ut någon spelarlista. Satisfactory (Unreal): "AddClientConnection ... Name: IpConnection_N",
+// strax efter "Join succeeded: <namn>", och "UNetConnection::Close ... Name: IpConnection_N" när spelaren lämnar.
+const JOINLOG = {
+  1690800: { file: s => path.join(sdir(s), 'FactoryGame', 'Saved', 'Logs', 'FactoryGame.log'),
+    add: /AddClientConnection: Added client connection: .*?Name: (IpConnection_\d+)/, join: /LogNet: Join succeeded: (.+?)\s*$/,
+    leave: /UNetConnection::Close: .*?Name: (IpConnection_\d+)/ },
+};
+const logTime = l => { const m = l.match(/^\[(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)/); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : Date.now(); };
+function trackJoins(s) {   // läser det som tillkommit i loggen sedan förra gången
+  const L = JOINLOG[s.appId], r = R(s.id); if (!L) return;
+  let t = r.joins;
+  if (!alive(s.pid)) { if (t) t.conns.clear(); return; }
+  let st; try { st = fs.statSync(L.file(s)); } catch { return; }
+  if (!t || st.size < t.pos || st.birthtimeMs !== t.born) {   // första gången, eller ny loggfil efter omstart: läs om från början utan händelser
+    t = r.joins = { pos: Math.max(0, st.size - 20e6), born: st.birthtimeMs, rest: '', pending: null, conns: new Map(), history: (t && t.history) || [], quiet: true };
+  }
+  if (st.size > t.pos) {
+    const fd = fs.openSync(L.file(s), 'r'), buf = Buffer.alloc(Math.min(st.size - t.pos, 32e6));
+    try { fs.readSync(fd, buf, 0, buf.length, t.pos); } finally { fs.closeSync(fd); }
+    t.pos += buf.length;
+    const lines = (t.rest + buf.toString('utf8')).split(/\r?\n/); t.rest = lines.pop();
+    for (const l of lines) {
+      let m;
+      if ((m = l.match(L.add))) t.pending = m[1];
+      else if ((m = l.match(L.join)) && t.pending) {
+        const p = { name: m[1].slice(0, 60), since: logTime(l) }; t.conns.set(t.pending, p); t.pending = null;
+        t.history.unshift({ t: p.since, name: p.name, what: 'join' });
+        if (!t.quiet) event(`${p.name} anslöt till ${s.name}.`, 'info', 'players');
+      } else if ((m = l.match(L.leave)) && t.conns.has(m[1])) {
+        const p = t.conns.get(m[1]), at = logTime(l), mins = Math.round((at - p.since) / 60000); t.conns.delete(m[1]);
+        t.history.unshift({ t: at, name: p.name, what: 'leave', mins });
+        if (!t.quiet) event(`${p.name} lämnade ${s.name} efter ${mins} min.`, 'info', 'players');
+      }
+    }
+    t.history.length = Math.min(t.history.length, 30);
+  }
+  t.quiet = false;
+  r.players = [...t.conns.values()].map(p => ({ name: p.name, secs: Math.max(0, Math.round((Date.now() - p.since) / 1000)) }));
+}
 const statusOf = s => !s.queryPort && STATUS[s.appId];
 // Windows: spelservern startas via ett skal (cmd) som är barn till agenten. Startas agenten om dör skalet men spelet
 // lever vidare. Då letas spelets process upp i serverns mapp och tas över, i stället för att en andra kopia startas
@@ -324,6 +364,7 @@ async function sampleServers() {
     if (s.pid && !alive(s.pid)) { s.pid = 0; r.stopping = false; r.query = r.players = null; r.sfToken = null; save(); if (s.wanted && !r.job) crashed(s); }
     if (s.pid && s.queryPort) { r.query = await a2s(s.queryPort); r.players = r.query ? await a2sPlayers(s.queryPort) : null; }
     else if (s.pid && statusOf(s)) { r.query = await Promise.resolve().then(() => statusOf(s).ask(s)).catch(() => null); r.players = null; }
+    if (JOINLOG[s.appId]) { try { trackJoins(s); } catch { } }
   }
 }
 function serverView(s) {
@@ -331,7 +372,8 @@ function serverView(s) {
   return { id: s.id, name: s.name, appId: s.appId, cmd: s.cmd, port: s.port, queryPort: s.queryPort, dir: sdir(s),
     status: !!statusOf(s), statusNeedsPassword: !!(STATUS[s.appId] && STATUS[s.appId].needsPassword), hasStatusPassword: !!s.statusPassword, statusError: running ? r.statusError || '' : '',
     ready: fs.existsSync(sdir(s)), running, stopping: !!r.stopping && running, startedAt: running ? s.startedAt : 0, pid: running ? s.pid : 0,
-    online: running && !!r.query, query: running ? r.query || null : null, players: running && r.query ? r.players || null : null,
+    online: running && !!r.query, query: running ? r.query || null : null, players: running && (r.query || r.joins) ? r.players || null : null,
+    joins: r.joins ? r.joins.history.slice(0, 10) : null,
     job: r.job || null, jobText: r.jobText || '', installed, latest: r.latest || null, checkedAt: r.checkedAt || 0,
     updateAvailable: !!(installed && r.latest && installed !== r.latest),
     autostart: !!s.autostart, autorestart: !!s.autorestart, autoUpdate: !!s.autoUpdate, restartAt: s.restartAt >= 0 ? s.restartAt : -1,
@@ -412,7 +454,7 @@ const EVENTS = path.join(LOGS, 'events.log');
 let notifyErr = '';
 // Typer: crash (spelserver stannar eller startar inte), system (disk, minne), jobs (säkerhetskopia, uppdatering),
 // online (servern igång igen, omstart från panelen), info (automatiska starter, uppdateringar, återställningar).
-const KINDS = { crash: true, system: true, jobs: true, online: true, info: false };
+const KINDS = { crash: true, system: true, jobs: true, online: true, info: false, players: false };
 const wants = kind => { const e = (cfg.notify && cfg.notify.events) || {}; return e[kind] != null ? !!e[kind] : KINDS[kind]; };
 function event(text, level = 'info', kind = 'info') {
   fs.appendFile(EVENTS, `${new Date().toISOString()}\t${level}\t${text.replace(/[\r\n\t]/g, ' ')}\n`, () => {});
@@ -459,6 +501,22 @@ async function scheduler() {
     if (s.autoUpdate && hr === (s.restartAt >= 0 ? s.restartAt : 5)) once('update', () => autoUpdate(s));
   }
 }
+// Spelservrar som redan finns på datorn kan läggas i data/import-servers.json (en lista med name, appId, dir, cmd, port,
+// queryPort, backupDir). De läggs till när programmet startar, utom de vars mapp redan finns i panelen, och filen döps sedan om.
+function importServers() {
+  const file = path.join(DATA, 'import-servers.json'); let list;
+  try { list = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch (e) { if (e.code !== 'ENOENT') event('import-servers.json kunde inte läsas: ' + e.message, 'warn', 'info'); return; }
+  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase(), added = [];
+  for (const b of [].concat(list)) {
+    if (!b || !b.name || !(+b.appId > 0) || !b.dir || cfg.servers.some(x => x.dir && same(x.dir, b.dir))) continue;
+    cfg.servers.push({ id: crypto.randomBytes(4).toString('hex'), pid: 0, name: String(b.name).slice(0, 60), appId: +b.appId, dir: path.resolve(b.dir),
+      cmd: String(b.cmd || '').slice(0, 2000), port: +b.port || 0, queryPort: +b.queryPort || 0, backupDir: String(b.backupDir || ''),
+      autostart: false, autorestart: !!b.autorestart, autoUpdate: false, restartAt: -1, backupAt: b.backupDir ? 4 : -1, backupKeep: 7, wanted: false });
+    added.push(b.name);
+  }
+  try { fs.renameSync(file, file + '.inlast'); } catch { }
+  if (added.length) { save(); event('Lades till från import-servers.json: ' + added.join(', ') + '.', 'info', 'info'); }
+}
 async function autoUpdate(s) {   // uppdaterar bara när ingen spelar; tar en säkerhetskopia först
   const r = R(s.id);
   await checkServer(s); const v = serverView(s);
@@ -484,6 +542,7 @@ function startup() {
   const updated = cfg.updatedFrom && Date.now() - cfg.updatedFrom.at < 30 * 60000 ? cfg.updatedFrom : null; delete cfg.updatedFrom;
   if (updated) { event(updated.version === VERSION ? `V.I.C.T.O.R. Server startade om, men är kvar på version ${VERSION}.` : `V.I.C.T.O.R. Server är uppdaterad från ${updated.version} till ${VERSION}.`, 'info', 'info'); last = 0; }
   for (const s of cfg.servers) if (s.pid && (s.startedAt || 0) < bootTime) s.pid = 0;   // processnummer från före omstarten gäller inte längre
+  importServers();
   save();
   const fmt = t => new Date(t).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' });
   if (last && bootTime > last) {

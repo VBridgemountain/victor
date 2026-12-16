@@ -1,1 +1,1 @@
-Rättning: efter en uppdatering kunde en spelserver fastna som "Stoppar …" i panelen fast den var igång igen.
+Panelen läser Satisfactorys logg löpande: visar vilka som är inne och de senaste anslutningarna, och kan skicka notis när någon ansluter eller lämnar (Drift och notiser). Spelservrar som redan finns på datorn kan läggas till via data/import-servers.json.

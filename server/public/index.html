@@ -313,11 +313,15 @@ function fillServer(x) {
       x.latest ? 'build ' + x.latest + (x.updateAvailable ? ' · uppdatering finns' : x.installed ? ' · aktuell' : '') : 'inte kontrollerat')),
     h('div', { class: 'kv' }, h('span', null, 'Mapp'), h('span', null, x.dir)),
     x.running && h('div', { class: 'kv' }, h('span', null, 'Igång sedan'), h('span', null, fmtDur((Date.now() - x.startedAt) / 1000) + ' · pid ' + x.pid)),
-    x.online && h('label', null, `Anslutna spelare · ${x.query.players} av ${x.query.max}`),
-    x.online && (x.players && x.players.length
-      ? h('div', { class: 'ports', style: 'max-height:170px;border:1px solid var(--line)' }, h('table', null, h('tr', null, ['Spelare', 'Poäng', 'Ansluten'].map(t => h('th', null, t))),
-          [...x.players].sort((a, b) => b.secs - a.secs).map(p => h('tr', null, h('td', { style: 'max-width:260px' }, p.name || '(ansluter …)'), h('td', null, p.score), h('td', null, fmtDur(p.secs))))))
+    (x.online || x.players) && h('label', null, 'Anslutna spelare' + (x.online ? ` · ${x.query.players} av ${x.query.max}` : x.players ? ` · ${x.players.length}` : '')),
+    (x.online || x.players) && (x.players && x.players.length
+      ? h('div', { class: 'ports', style: 'max-height:170px;border:1px solid var(--line)' }, h('table', null, h('tr', null, (x.players.some(p => p.score != null) ? ['Spelare', 'Poäng', 'Ansluten'] : ['Spelare', 'Ansluten']).map(t => h('th', null, t))),
+          [...x.players].sort((a, b) => b.secs - a.secs).map(p => h('tr', null, h('td', { style: 'max-width:260px' }, p.name || '(ansluter …)'), x.players.some(q => q.score != null) && h('td', null, p.score), h('td', null, fmtDur(p.secs))))))
       : h('p', { class: 'note', style: 'margin-top:0' }, x.players ? 'Ingen är ansluten just nu.' : 'Spelet lämnar inte ut någon spelarlista.')),
+    !!(x.joins && x.joins.length) && h('label', null, 'Senaste anslutningar'),
+    !!(x.joins && x.joins.length) && h('div', { class: 'ports', style: 'max-height:150px;border:1px solid var(--line)' }, h('table', null,
+      x.joins.map(j => h('tr', null, h('td', null, fmtTime(j.t)), h('td', { style: 'max-width:220px' }, j.name),
+        h('td', { style: j.what === 'join' ? 'color:var(--ok)' : '' }, j.what === 'join' ? 'anslöt' : 'lämnade' + (j.mins != null ? ' efter ' + fmtDur(j.mins * 60) : '')))))),
     x.jobText && !x.job && h('div', { class: 'err' }, x.jobText),
     x.statusError && h('p', { class: 'note', style: 'color:var(--wait)' }, x.statusError),
     h('div', { class: 'row', style: 'margin:6px 0 0;gap:16px' }, [['autostart', 'Starta med datorn'], ['autorestart', 'Omstart vid krasch'], ['autoUpdate', 'Autouppdatera']].map(([k, t]) =>
@@ -464,7 +468,8 @@ function openNotify() {
   const [ntL, ntOn] = cb(n.ntfyOn, 'Skicka till ntfy'), ntfy = h('input', { class: 'in', placeholder: 'https://ntfy.sh/ditt-hemliga-amne', value: n.ntfy });
   const [dcL, dcOn] = cb(n.discordOn, 'Skicka till Discord'), dc = h('input', { class: 'in', placeholder: 'https://discord.com/api/webhooks/…' });
   const EV = [['crash', 'En spelserver kraschar eller går inte att starta'], ['system', 'Disken eller minnet håller på att ta slut'], ['jobs', 'En säkerhetskopia eller uppdatering misslyckas'],
-              ['online', 'Servern är igång igen efter strömavbrott eller omstart'], ['info', 'Vanliga händelser: automatiska starter, uppdateringar, återställningar, schemalagda omstarter']];
+              ['online', 'Servern är igång igen efter strömavbrott eller omstart'], ['info', 'Vanliga händelser: automatiska starter, uppdateringar, återställningar, schemalagda omstarter'],
+              ['players', 'Någon ansluter till eller lämnar en spelserver']];
   const ev = EV.map(([k, t]) => [k, ...cb(n.events[k], t)]);
   let dropDiscord = false;
   const sendIt = async test => { err.textContent = '';
