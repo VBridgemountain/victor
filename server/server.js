@@ -6,7 +6,7 @@
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), os = require('os'),
       crypto = require('crypto'), dgram = require('dgram'), { spawn, execFile } = require('child_process');
 
-const VERSION = '1.2.1';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
+const VERSION = '1.2.2';   // V.I.C.T.O.R. Servers egen version; pack.ps1 skriver den till version.json för uppdateringsknappen
 const WIN = process.platform === 'win32', SERVICE = process.argv.includes('--service');   // --service: startad av autostarten, utan fönster
 // Windows egen tar (klarar zip); Git för Windows tar tolkar C: som en fjärrdator om den råkar ligga först i PATH
 const TAR = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows','System32', 'tar.exe') : 'tar';
@@ -202,7 +202,7 @@ function startServer(s) {
   // delar servern konsol med agenten: stängs agentens fönster med Ctrl+C kan spelservrarna följa med.
   const child = spawn(`${s.cmd} > "${gameLog(s)}" 2>&1`, { cwd: sdir(s), shell: true, detached: !WIN, windowsHide: true, stdio: 'ignore' });
   child.on('error', () => {}); child.unref();
-  s.pid = child.pid; s.startedAt = Date.now(); s.wanted = true; R(s.id).query = null; save();   // wanted: ska vara igång, så ett oväntat stopp kan upptäckas
+  s.pid = child.pid; s.startedAt = Date.now(); s.wanted = true; R(s.id).query = null; R(s.id).stopping = false; save();   // wanted: ska vara igång, så ett oväntat stopp kan upptäckas
 }
 function stopServer(s) {
   s.wanted = false;
@@ -358,7 +358,7 @@ const stopAndWait = async s => {
     if (how) { await wait(90); if (!alive(s.pid)) event(`${s.name} ${how}.`, 'info', 'info'); }
   }
   if (alive(s.pid)) { stopServer(s); await wait(60); }
-  s.pid = alive(s.pid) ? s.pid : 0;
+  if (alive(s.pid)) return; s.pid = 0; R(s.id).stopping = false; save();
 };
 
 // ------------------------------------------------------------------ säkerhetskopior av spelvärldar

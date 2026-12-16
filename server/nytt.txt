@@ -1,1 +1,1 @@
-Uppdatera fungerar nu även när spelservern är igång: den sparas och stoppas, säkerhetskopieras, uppdateras och startas igen. Satisfactory sparas och stängs ordnat via serverns API om adminlösenordet är angivet under Ändra. Ordnad avstängning används också vid automatisk uppdatering och schemalagd omstart.
+Rättning: efter en uppdatering kunde en spelserver fastna som "Stoppar …" i panelen fast den var igång igen.
